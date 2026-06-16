@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Emotion Slingshot Game - Straight Shot</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background: #1a1a2e;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        #game-container {
+            position: relative;
+            width: 800px;
+            height: 500px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            border-radius: 12px;
+            overflow: hidden;
+        }
+
+        canvas {
+            background: linear-gradient(to bottom, #1f4068, #161616);
+            display: block;
+        }
+
+        /* Khung hiển thị Emotion phía bên phải */
+        #emotion-panel {
+            position: absolute;
+            right: 20px;
+            top: 20px;
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border: 2px solid rgba(255, 255, 255, 0.2);
+            padding: 15px;
+            border-radius: 15px;
+            text-align: center;
+            color: white;
+            width: 100px;
+        }
+
+        #emotion-icon {
+            font-size: 50px;
+            margin-bottom: 5px;
+            animation: bounce 2s infinite;
+        }
+
+        #word-hint {
+            font-size: 14px;
+            font-weight: bold;
+            letter-spacing: 2px;
+            color: #4eedb5;
+        }
+
+        /* Giao diện UI thông báo */
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            font-size: 18px;
+            pointer-events: none;
+        }
+
+        #victory-screen {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.5s;
+        }
+
+        #victory-screen.show {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        #victory-screen h1 {
+            color: #4eedb5;
+            font-size: 48px;
+            margin-bottom: 10px;
+        }
+
+        #btn-next {
+            background: #e94560;
+            color: white;
+            border: none;
+            padding: 12px 30px;
+            font-size: 18px;
+            border-radius: 25px;
+            cursor: pointer;
+            transition: 0.2s;
+            margin-top: 20px;
+        }
+
+        #btn-next:hover {
+            background: #ff6b81;
+            transform: scale(1.05);
+        }
+
+        @keyframes bounce {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-10px); }
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas" width="800" height="500"></canvas>
+    
+    <div id="emotion-panel">
+        <div id="emotion-icon">😢</div>
+        <div id="word-hint">_ _ _</div>
+    </div>
+
+    <div id="ui-layer">
+        <div>Điểm: <span id="score-val">0</span></div>
+        <div style="font-size: 14px; color: #aaa; margin-top: 5px;">Mẹo: Kéo ngược đạn về sau để ngắm bắn thẳng!</div>
+    </div>
+
+    <div id="victory-screen">
+        <h1 id="victory-title">XUẤT SẮC!</h1>
+        <p id="victory-msg">Bạn đã hoàn thành từ: SAD</p>
+        <button id="btn-next">Chơi tiếp ➔</button>
+    </div>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+// Danh sách các từ cảm xúc, icon và gợi ý
+const EMOTIONS = [
+    { word: 'SAD', icon: '😢' },
+    { word: 'ANGRY', icon: '😡' },
+    { word: 'HAPPY', icon: '😃' },
+    { word: 'FEAR', icon: '😨' },
+    { word: 'SHOCK', icon: '😱' },
+    { word: 'TIRED', icon: '😫' }
+];
+
+let currentLevel = 0;
+let score = 0;
+let currentWord = "";
+let collectedLetters = [];
+
+// Khởi tạo Ná (Slingshot)
+const slingshot = {
+    x: 120,
+    y: 380,
+    baseWidth: 15,
+    height: 80
+};
+
+// Khởi tạo đạn
+let ball = {
+    x: slingshot.x,
+    y: slingshot.y - 15,
+    radius: 12,
+    vx: 0,
+    vy: 0,
+    isFired: false,
+    isDragging: false
+};
+
+// Danh sách bong bóng chữ cái bay trên trời
+let letters = [];
+
+// Lắng nghe sự kiện chuột
+let mouse = { x: 0, y: 0 };
+
+canvas.addEventListener('mousedown', onMouseDown);
+canvas.addEventListener('mousemove', onMouseMove);
+window.addEventListener('mouseup', onMouseUp);
+document.getElementById('btn-next').addEventListener('click', nextLevel);
+
+// --- HÀM KHỞI TẠO MÀN CHƠI ---
+function initLevel() {
+    const emotion = EMOTIONS[currentLevel];
+    currentWord = emotion.word;
+    collectedLetters = [];
+    
+    // Cập nhật UI bên phải
+    document.getElementById('emotion-icon').innerText = emotion.icon;
+    updateHint();
+
+    // Tạo các bong bóng chữ cái (bao gồm chữ đúng và một vài chữ gây nhiễu)
+    letters = [];
+    let fullChars = currentWord + "WXPZOK"; // Thêm chữ nhiễu
+    
+    for (let i = 0; i < fullChars.length; i++) {
+        letters.push({
+            char: fullChars[i],
+            x: 350 + Math.random() * 300,
+            y: 60 + Math.random() * 240,
+            radius: 22,
+            vx: (Math.random() - 0.5) * 1.5,
+            vy: (Math.random() - 0.5) * 1.5,
+            color: `hsl(${Math.random() * 360}, 70%, 60%)`,
+            isHit: false
+        });
+    }
+    
+    resetBall();
+    document.getElementById('victory-screen').classList.remove('show');
+}
+
+function resetBall() {
+    ball.x = slingshot.x;
+    ball.y = slingshot.y - 15;
+    ball.vx = 0;
+    ball.vy = 0;
+    ball.isFired = false;
+    ball.isDragging = false;
+}
+
+function updateHint() {
+    let display = "";
+    for (let i = 0; i < currentWord.length; i++) {
+        if (collectedLetters[i] && collectedLetters[i] === currentWord[i]) {
+            display += currentWord[i] + " ";
+        } else {
+            display += "_ ";
+        }
+    }
+    document.getElementById('word-hint').innerText = display.trim();
+}
+
+// --- XỬ LÝ KÉO THẢ NÁ ---
+function onMouseDown(e) {
+    if (ball.isFired) return;
+    const rect = canvas.getBoundingClientRect();
+    const mX = e.clientX - rect.left;
+    const mY = e.clientY - rect.top;
+
+    // Kiểm tra xem click có gần viên đạn không
+    const dist = Math.hypot(mX - ball.x, mY - ball.y);
+    if (dist < 35) {
+        ball.isDragging = true;
+    }
+}
+
+function onMouseMove(e) {
+    const rect = canvas.getBoundingClientRect();
+    mouse.x = e.clientX - rect.left;
+    mouse.y = e.clientY - rect.top;
+
+    if (ball.isDragging) {
+        // Giới hạn khoảng cách kéo ná (max 75px)
+        const dist = Math.hypot(mouse.x - slingshot.x, mouse.y - (slingshot.y - 15));
+        const angle = Math.atan2(mouse.y - (slingshot.y - 15), mouse.x - slingshot.x);
+        
+        let maxDrag = 75;
+        if (dist > maxDrag) {
+            ball.x = slingshot.x + Math.cos(angle) * maxDrag;
+            ball.y = (slingshot.y - 15) + Math.sin(angle) * maxDrag;
+        } else {
+            ball.x = mouse.x;
+            ball.y = mouse.y;
+        }
+    }
+}
+
+function onMouseUp() {
+    if (ball.isDragging) {
+        ball.isDragging = false;
+        ball.isFired = true;
+
+        // Tính lực bắn tỷ lệ thuận với độ kéo giãn của ná
+        const dx = slingshot.x - ball.x;
+        const dy = (slingshot.y - 15) - ball.y;
+
+        // Hệ số tốc độ bay thẳng
+        ball.vx = dx * 0.22; 
+        ball.vy = dy * 0.22; 
+    }
+}
+
+// --- VÒNG LẶP CHÍNH (GAME LOOP) ---
+function update() {
+    // 1. Cập nhật vị trí đạn khi đã bắn (Bắn thẳng tuyến tính, KHÔNG có trọng lực)
+    if (ball.isFired) {
+        ball.x += ball.vx;
+        ball.y += ball.vy;
+
+        // Nếu đạn bay ra khỏi phạm vi hiển thị thì nạp lại đạn mới
+        if (ball.x > canvas.width + 20 || ball.y > canvas.height + 20 || ball.x < -20 || ball.y < -20) {
+            resetBall();
+        }
+    }
+
+    // 2. Cập nhật vị trí các bong bóng chữ cái bay lơ lửng
+    letters.forEach(letter => {
+        if (letter.isHit) return;
+
+        letter.x += letter.vx;
+        letter.y += letter.vy;
+
+        // Giới hạn vùng bay của chữ cái ở nửa bên phải màn hình
+        if (letter.x - letter.radius < 280 || letter.x + letter.radius > 680) letter.vx *= -1;
+        if (letter.y - letter.radius < 30 || letter.y + letter.radius > 430) letter.vy *= -1;
+
+        // 3. Kiểm tra va chạm giữa đạn bay và chữ cái
+        if (ball.isFired) {
+            const dist = Math.hypot(ball.x - letter.x, ball.y - letter.y);
+            if (dist < ball.radius + letter.radius) {
+                letter.isHit = true; 
+                checkLetterHit(letter.char);
+                resetBall();
+            }
+        }
+    });
+}
+
+function checkLetterHit(char) {
+    const nextRequiredChar = currentWord[collectedLetters.length];
+
+    if (char === nextRequiredChar) {
+        // Bắn trúng ký tự cần tìm tiếp theo
+        collectedLetters.push(char);
+        score += 10;
+        document.getElementById('score-val').innerText = score;
+        updateHint();
+
+        // Kiểm tra điều kiện qua màn
+        if (collectedLetters.length === currentWord.length) {
+            setTimeout(showVictory, 400);
+        }
+    } else {
+        // Bắn sai chữ cái, phạt nhẹ điểm số
+        score = Math.max(0, score - 2);
+        document.getElementById('score-val').innerText = score;
+        
+        // Hồi sinh lại bong bóng chữ vừa bị bắn nhầm sau 1.2 giây
+        setTimeout(() => {
+            const hitLetter = letters.find(l => l.char === char && l.isHit);
+            if (hitLetter) hitLetter.isHit = false;
+        }, 1200);
+    }
+}
+
+function showVictory() {
+    document.getElementById('victory-msg').innerText = `Bạn đã hoàn thành từ: ${currentWord}`;
+    document.getElementById('victory-screen').classList.add('show');
+}
+
+function nextLevel() {
+    currentLevel = (currentLevel + 1) % EMOTIONS.length;
+    initLevel();
+}
+
+// --- VẼ ĐỒ HỌA ---
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Vẽ mặt đất
+    ctx.fillStyle = "#2b2b36";
+    ctx.fillRect(0, 450, canvas.width, 50);
+
+    // Vẽ ĐƯỜNG NÉT ĐỨT THỂ HIỆN ĐƯỜNG NGẮM (Chỉ hiện khi đang kéo ná)
+    if (ball.isDragging) {
+        const dx = slingshot.x - ball.x;
+        const dy = (slingshot.y - 15) - ball.y;
+        
+        // Chỉ vẽ đường ngắm khi người chơi thực sự kéo dây ra một khoảng
+        if (Math.hypot(dx, dy) > 5) {
+            ctx.strokeStyle = "rgba(78, 237, 181, 0.6)"; // Màu xanh ngọc neon mờ
+            ctx.lineWidth = 3;
+            ctx.setLineDash([8, 8]); // Thiết lập nét đứt (độ dài nét, khoảng cách trống)
+            
+            ctx.beginPath();
+            ctx.moveTo(slingshot.x, slingshot.y - 15);
+            // Kéo dài đường ngắm thẳng ra xa theo vector kéo lực
+            ctx.lineTo(slingshot.x + dx * 8, (slingshot.y - 15) + dy * 8);
+            ctx.stroke();
+            
+            ctx.setLineDash([]); // Reset lại nét liền cho các hình vẽ khác
+        }
+    }
+
+    // Vẽ khung thân ná cao su (Slingshot)
+    ctx.strokeStyle = "#8B4513";
+    ctx.lineWidth = 8;
+    ctx.lineCap = "round";
+    
+    ctx.beginPath();
+    ctx.moveTo(slingshot.x - 15, slingshot.y - 30);
+    ctx.lineTo(slingshot.x, slingshot.y);
+    ctx.lineTo(slingshot.x, slingshot.y + slingshot.height);
+    ctx.moveTo(slingshot.x + 15, slingshot.y - 30);
+    ctx.lineTo(slingshot.x, slingshot.y);
+    ctx.stroke();
+
+    // Vẽ dây cao su đàn hồi của ná
+    if (ball.isDragging || !ball.isFired) {
+        ctx.strokeStyle = "#e94560";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(slingshot.x - 15, slingshot.y - 25);
+        ctx.lineTo(ball.x, ball.y);
+        ctx.lineTo(slingshot.x + 15, slingshot.y - 25);
+        ctx.stroke();
+    }
+
+    // Vẽ các bong bóng chứa chữ cái tiếng Anh
+    letters.forEach(letter => {
+        if (letter.isHit) return;
+
+        ctx.fillStyle = letter.color;
+        ctx.beginPath();
+        ctx.arc(letter.x, letter.y, letter.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(255,255,255,0.4)";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = "white";
+        ctx.font = "bold 20px Arial";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(letter.char, letter.x, letter.y);
+    });
+
+    // Vẽ viên đạn màu đỏ
+    if (!ball.isFired || ball.isFired) {
+        ctx.fillStyle = "#e94560";
+        ctx.beginPath();
+        ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+        ctx.fill();
+        
+        ctx.fillStyle = "rgba(255,255,255,0.4)";
+        ctx.beginPath();
+        ctx.arc(ball.x - 3, ball.y - 3, 4, 0, Math.PI * 2);
+        ctx.fill();
+    }
+}
+
+// Vòng lặp Core Loop
+function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+}
+
+// Khởi tạo kích hoạt game
+initLevel();
+loop();
+</script>
+
+</body>
+</html>
